@@ -6,7 +6,7 @@ import {
   amountSpec, setAmount, hardNextToLong, garminWant, lockedDays, governing, canEdit, midnightIn, familySrc, weekDates,
   dayStatus, garminMatch, season, team, swapFirstChoices, scaleNote,
   needsAutoLock, hms, paceStr, longRunProjection, riegel, LAST_WEEK, SEASON_START, TOTAL_WEEKS,
-  repsOf, setReps, repStep, personalWeek, dayStatus as status0, planHours, FREE_MIN
+  repsOf, setReps, repStep, personalWeek, dayStatus as status0, planHours, FREE_MIN, canHold
 } from "../core.js";
 
 let n = 0;
@@ -217,6 +217,32 @@ t("team: totals add up, a miss is the only loss and it ends the streak", () => {
   assert.deepEqual(hit.missed, [{ id: "jon", d: "2026-11-10" }]);
   assert.equal(hit.streak, 1, "only 11 Nov since the miss");
   assert.equal(hit.miles, Math.round((a.miles + c.miles) * 10) / 10);
+});
+t("held back: not a miss, not done, keeps the streak, Garmin still wins", () => {
+  const a = { k: "plan", src: "2026-11-09" };
+  const base = { iso: "2026-11-09", a, today: "2026-11-12", hour: 13 };
+  assert.equal(dayStatus({ ...base, logRec: { done: false, held: "effort" } }), "held");
+  assert.equal(dayStatus({ ...base, today: "2026-11-09", logRec: { done: false, held: "pain" } }), "held", "same day");
+  assert.equal(dayStatus({ ...base, logRec: { done: false, held: "effort" }, gm: { r: 3.1, lr: 3.1, n: 1 } }), "done");
+  assert.equal(canHold("2026-11-05", "2026-11-12"), true);
+  assert.equal(canHold("2026-11-04", "2026-11-12"), false);
+  assert.equal(canHold("2026-11-13", "2026-11-12"), false);
+  const wk = { [W1]: { lockedAt: 1, days: defaultWeek(W1) } };
+  const now = Date.parse("2026-11-12T18:00:00Z");
+  const all = { "2026-11-09": { done: true }, "2026-11-10": { done: true }, "2026-11-11": { done: true } };
+  const m = season({ tz: "America/New_York", weeks: wk, log: all }, { now });
+  const j = season({ tz: "America/New_York", weeks: wk, log: { ...all, "2026-11-10": { done: false, at: 1, held: "effort" } } }, { now });
+  assert.equal(j.misses, 0); assert.equal(j.held, 1);
+  assert.equal(j.workouts, 2); assert.equal(j.due, 3, "still due, just not done");
+  const T = team({ mary: m, jon: j });
+  assert.equal(T.misses, 0); assert.deepEqual(T.missed, []);
+  assert.deepEqual(T.heldBack, [{ id: "jon", d: "2026-11-10" }]);
+  assert.equal(T.due - T.done, 1);
+  assert.equal(T.streak, 3, "a held day does not break the streak");
+  const lr = Object.keys(wk[W1].days).find((d) => resolve(wk[W1].days[d], d).long);
+  const later = Date.parse("2026-11-16T18:00:00Z");
+  const jl = season({ tz: "America/New_York", weeks: wk, log: { [lr]: { done: false, at: 1, held: "effort" } } }, { now: later });
+  assert.equal(jl.longDue, 1); assert.equal(jl.longDone, 0, "a held long run is not a done long run");
 });
 t("hours: every Garmin activity, plan length for tapped days without one", () => {
   const p = { tz: "America/New_York", weeks: { [W1]: { lockedAt: 1, days: defaultWeek(W1) } },

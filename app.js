@@ -21,7 +21,7 @@ import {
   stepDown, stepUp, kindOptions, setKind, familyOf, FAMILY_LABEL, moveDay, amountSpec, setAmount, hardNextToLong, garminWant,
   repsOf, setReps, repStep, REP_PRESETS, durTxt, ownPlan, personalWeek, QUIZ_DEFAULT,
   lockedDays, governing, needsAutoLock,
-  canLog, isGreen, season, team, swapFirstChoices, swapSecondChoices,
+  canLog, canHold, HELD_WHY, isGreen, season, team, swapFirstChoices, swapSecondChoices,
   hms, paceStr, longRunProjection, easyMiles
 } from "./core.js";
 
@@ -96,7 +96,7 @@ function meta(r, lt) {
 const noteFor = (r, id) => scaleNote(r.note, r.kind, person(id).lt);
 
 const STATUS_WORD = {
-  done: "Done", rest: "Rest", miss: "Missed", today: "Today", grace: "Log by noon",
+  done: "Done", rest: "Rest", miss: "Missed", held: "Held back", today: "Today", grace: "Log by noon",
   future: "", "rest-future": "", before: ""
 };
 
@@ -342,6 +342,24 @@ async function toggleDone(iso) {
     if (cur?.done) await remove(path);
     else await set(path, iso === s.today ? { done: true, at: now() } : { done: true, at: now(), late: true });
   } catch (e) { fail(e); }
+}
+
+/* Held back to stay healthy: not done, not a miss. Always with a reason. */
+const whyOf = (id, d) => HELD_WHY[person(id).log[d]?.held] || "Held back";
+const holdable = (id, d) => {
+  const s = SEASON[id], st = s.status[d];
+  return id === S.me && canHold(d, s.today) && ["miss", "today", "grace"].includes(st);
+};
+async function holdBack(iso, why) {
+  S.sheet = null;
+  if (!HELD_WHY[why] || !holdable(S.me, iso)) return render();
+  try { await set(ref(db, `${ROOT}/log/${S.me}/${iso}`), { done: false, at: now(), held: why }); }
+  catch (e) { fail(e); }
+}
+async function unhold(iso) {
+  S.sheet = null;
+  if (!person(S.me).log[iso]?.held) return render();
+  try { await remove(ref(db, `${ROOT}/log/${S.me}/${iso}`)); } catch (e) { fail(e); }
 }
 
 async function doSwap(w, a, b) {
@@ -738,7 +756,7 @@ function tabToday() {
     const r = resolve(s.assign[y], y);
     out.push(`<section class="grace">
       <div><p class="eyebrow">Yesterday</p><p class="g-title">${esc(r.title)} isn't logged</p>
-      <p class="g-sub">You have until noon. After that it stays red.</p></div>
+      <p class="g-sub">You have until noon. After that it stays red. <button class="link" data-act="hold" data-d="${y}">Held it back?</button></p></div>
       <button class="primary" data-act="done" data-d="${y}">Log it</button>
     </section>`);
   }
@@ -758,19 +776,21 @@ function tabToday() {
 
 /* This week for the pair: what's done between you, and anything missed. */
 function teamWeek(w) {
-  let done = 0, total = 0, miss = 0;
+  let done = 0, total = 0, miss = 0, held = 0;
   for (const id of ids()) for (const d of weekDates(w)) {
     const st = SEASON[id].status[d];
     if (st === "done") done++;
     if (st === "miss") miss++;
-    if (["done", "miss", "today", "grace", "future"].includes(st)) total++;
+    if (st === "held") held++;
+    if (["done", "miss", "held", "today", "grace", "future"].includes(st)) total++;
   }
-  const left = total - done - miss;
-  const tail = miss ? `<span class="tw-miss">${miss} missed</span>` : left ? `${left} to go, nothing missed` : "all done, nothing missed";
+  const left = total - done - miss - held;
+  const tail = miss ? `<span class="tw-miss">${miss} missed</span>` : left ? `${left} to go, nothing missed` : held ? "nothing missed" : "all done, nothing missed";
+  const heldTxt = held ? ` · <span class="tw-held">${held} held back</span>` : "";
   return `<section class="block teamweek">
     <div class="block-head"><p class="eyebrow">Together this week</p><p class="eyebrow">${tail}</p></div>
-    <p class="tw-line"><b class="mono">${done}</b> of <b class="mono">${total}</b> workouts done between you</p>
-    <div class="tbar"><i class="d" style="width:${total ? 100 * done / total : 0}%"></i>${miss ? `<i class="m" style="width:${100 * miss / total}%"></i>` : ""}</div>
+    <p class="tw-line"><b class="mono">${done}</b> of <b class="mono">${total}</b> workouts done between you${heldTxt}</p>
+    <div class="tbar"><i class="d" style="width:${total ? 100 * done / total : 0}%"></i>${held ? `<i class="h" style="width:${100 * held / total}%"></i>` : ""}${miss ? `<i class="m" style="width:${100 * miss / total}%"></i>` : ""}</div>
   </section>`;
 }
 
@@ -795,7 +815,10 @@ function hero() {
   else if (st === "done" && logged) action = `<div class="state green"><b>Done.</b> Today is green.</div>
       <button class="link" data-act="done" data-d="${d}">Undo</button>`;
   else if (st === "done") action = `<div class="state green"><b>Garmin saw it.</b> Today is green.</div>`;
-  else action = `<button class="primary huge" data-act="done" data-d="${d}">Mark done</button>`;
+  else if (st === "held") action = `<div class="state amber"><b>Held back.</b> ${esc(whyOf(S.me, d))}. Not a miss.</div>
+      <button class="link" data-act="unhold" data-d="${d}">Undo</button>`;
+  else action = `<button class="primary huge" data-act="done" data-d="${d}">Mark done</button>
+      <button class="link" data-act="hold" data-d="${d}">Holding it back to stay healthy</button>`;
 
   return `<section class="hero k-${r.kind} ${r.long ? "is-long" : ""}">
     <p class="eyebrow">Today · ${esc(longDay(d))}${r.long ? ' · <span class="tag long">Long run</span>' : ""}</p>
@@ -869,7 +892,7 @@ function partnerCard() {
   const nextW = addDays(w, 7);
   const line = !p.email ? `${esc(p.name)} hasn't signed in yet.`
     : st === "before" ? (p.weeks[nextW]?.days ? `${esc(p.name)} has set up week 1.` : `${esc(p.name)} is on the plan's week 1.`)
-    : r ? `${esc(r.title)}${st === "done" || st === "rest" ? ' <span class="tag ok">Green</span>' : st === "today" ? ' <span class="tag">Not yet</span>' : ""}`
+    : r ? `${esc(r.title)}${st === "done" || st === "rest" ? ' <span class="tag ok">Green</span>' : st === "held" ? ' <span class="tag held">Held back</span>' : st === "today" ? ' <span class="tag">Not yet</span>' : ""}`
     : "Nothing today";
   return `<section class="block partner p-${id}">
     <div class="block-head"><p class="eyebrow who">${esc(p.name)} · ${esc(p.place || "")} · ${esc(timeIn(p.tz, now()).replace(/^\w+ /, ""))}</p></div>
@@ -944,7 +967,7 @@ function seasonCalendar(id) {
       const did = !past || (r.rest && !moved) ? ""
         : (gm?.r || 0) >= 0.1 ? `${fmtNum(Math.round(gm.r * 10) / 10)}`
         : (gm?.t || 0) > 0 ? `${Math.round(gm.t / 60)}m`
-        : st === "done" ? "done" : st === "miss" ? "miss" : "";
+        : st === "done" ? "done" : st === "held" ? "held" : st === "miss" ? "miss" : "";
       const dn = dayNum(d) === 1 ? `${MON3[+d.slice(5, 7) - 1]} 1` : dayNum(d);
       const kind = r.rest ? "rest" : r.long ? "long" : r.kind === "quality" ? "hard" : r.run ? "z2" : "cross";
       return `<button class="cday ck-${kind} st-${st} ${d === s.today ? "is-today" : ""}" data-act="calday" data-id="${id}" data-d="${d}" title="${esc(r.title)}">
@@ -1135,7 +1158,7 @@ function tabUs() {
   const headline = !T.due ? `<h2 class="disp">Under way</h2><p class="note">Nothing has come due yet. Every workout either of you does counts for both.</p>`
     : `<h2 class="disp"><span class="mono">${T.done}</span> of <span class="mono">${T.due}</span> done</h2>
        <p class="note">Scheduled workouts, the two of you together.${T.misses ? "" : " Nothing missed."}</p>
-       <div class="tbar" role="img" aria-label="${T.done} done, ${T.misses} missed"><i class="d" style="width:${pct}%"></i>${T.misses ? `<i class="m" style="width:${100 - pct}%"></i>` : ""}</div>`;
+       <div class="tbar" role="img" aria-label="${T.done} done, ${T.held} held back, ${T.misses} missed"><i class="d" style="width:${pct}%"></i>${T.held ? `<i class="h" style="width:${100 * T.held / T.due}%"></i>` : ""}${T.misses ? `<i class="m" style="width:${100 * T.misses / T.due}%"></i>` : ""}</div>`;
   const together = `<section class="block team">
       <div class="block-head"><p class="eyebrow">Together</p><p class="eyebrow">since 9 Nov</p></div>
       ${headline}
@@ -1147,8 +1170,19 @@ function tabUs() {
       </div>
     </section>`;
 
-  /* The only loss: a scheduled workout that didn't happen. */
+  /* Held back: didn't happen on purpose, said out loud, with the reason. */
   const SHOW = 6;
+  const heldRows = T.heldBack.slice(0, SHOW).map(({ id, d }) => {
+    const r = SEASON[id].assign[d] ? resolve(SEASON[id].assign[d], d) : null;
+    return `<li><button class="mrow hrow" data-act="calday" data-id="${id}" data-d="${d}"><span class="mwho p-${id}">${esc(nameOf(id))}</span><span class="mwhat">${esc(r ? r.title : "Workout")}<small>${esc(whyOf(id, d))}</small></span><span class="mwhen mono">${esc(shortDate(d))}</span></button></li>`;
+  }).join("");
+  const heldBlock = T.held ? `<section class="block heldback">
+      <div class="block-head"><p class="eyebrow">Held back to stay healthy</p><p class="eyebrow">${T.held} held</p></div>
+      <ul class="missed">${heldRows}</ul>${T.heldBack.length > SHOW ? `<p class="note small">And ${T.heldBack.length - SHOW} earlier.</p>` : ""}
+      <p class="note small">Getting to the start line uninjured comes first. These didn't happen, and that was the right call. They aren't misses and they aren't counted as done.</p>
+    </section>` : "";
+
+  /* The only loss: a scheduled workout that didn't happen. */
   const missRows = T.missed.slice(0, SHOW).map(({ id, d }) => {
     const r = SEASON[id].assign[d] ? resolve(SEASON[id].assign[d], d) : null;
     return `<li><button class="mrow" data-act="calday" data-id="${id}" data-d="${d}"><span class="mwho p-${id}">${esc(nameOf(id))}</span><span class="mwhat">${esc(r ? r.title : "Workout")}</span><span class="mwhen mono">${esc(shortDate(d))}</span></button></li>`;
@@ -1158,7 +1192,7 @@ function tabUs() {
       ${T.misses
         ? `<ul class="missed">${missRows}</ul>${T.missed.length > SHOW ? `<p class="note small">And ${T.missed.length - SHOW} earlier.</p>` : ""}`
         : `<p class="clean-line"><b>Nothing missed.</b> Every scheduled workout has happened.</p>`}
-      <p class="note small">A scheduled workout that doesn't happen is the one loss here, and it's a loss for the team. Everything else is a win for both of you.</p>
+      <p class="note small">A scheduled workout that doesn't happen is the one loss here, and it's a loss for the team. Everything else is a win for both of you.${T.misses ? " If you stopped or skipped one to stay healthy, tap it within a week and mark it held back." : ""}</p>
     </section>`;
 
   /* Each of you: the same numbers side by side, with no leader. */
@@ -1201,6 +1235,7 @@ function tabUs() {
   const me = person(S.me);
 
   return `${together}
+    ${heldBlock}
     ${loss}
     <section class="block h2h">
       <div class="h2h-head"><span class="p-${a}">${esc(nameOf(a))}</span><span class="mid">Each of you</span><span class="p-${b}">${esc(nameOf(b))}</span></div>
@@ -1209,7 +1244,7 @@ function tabUs() {
     </section>
     ${photoLog()}
     <section class="block">
-      <div class="block-head"><p class="eyebrow">The season</p><p class="eyebrow legend"><i class="lg done"></i>green <i class="lg miss"></i>red</p></div>
+      <div class="block-head"><p class="eyebrow">The season</p><p class="eyebrow legend"><i class="lg done"></i>green <i class="lg held"></i>held <i class="lg miss"></i>red</p></div>
       ${seasonGrid()}
     </section>
     <section class="block settings">
@@ -1274,12 +1309,24 @@ function sheet() {
     const actual = d > s.today ? "Hasn't happened yet."
       : facts.length ? facts.join(" · ")
       : r.rest ? "Rest day." : st === "today" ? "Nothing logged yet today." : "Nothing logged.";
-    const word = { done: "Green", rest: "Green", miss: "Red", today: "Today", grace: "Log by noon" }[st] || "";
+    const word = { done: "Green", rest: "Green", miss: "Red", held: "Held back", today: "Today", grace: "Log by noon" }[st] || "";
+    const heldUi = st === "held"
+      ? `<p class="state amber sm"><b>Held back to stay healthy.</b> ${esc(whyOf(x.id, d))}. Not a miss.</p>${x.id === S.me ? `<button class="link" data-act="unhold" data-d="${d}">Undo held back</button>` : ""}`
+      : holdable(x.id, d) ? `<button class="ghost wide amber" data-act="hold" data-d="${d}">Held back to stay healthy</button>` : "";
     inner = `<p class="eyebrow">${esc(nameOf(x.id))} · ${esc(longDay(d))}${word ? ` · ${word}` : ""}</p>
       <h3 class="disp">${esc(r.title)}</h3>
       ${r.rest ? "" : `<p class="mono small">${esc(meta(r))}</p><p>${esc(noteFor(r, x.id))}</p>`}
       <p class="small"><b>Actual:</b> ${esc(actual)}</p>
+      ${heldUi}
       <button class="ghost wide" data-act="close">Close</button>`;
+  } else if (x.kind === "hold") {
+    const d = x.d, a = SEASON[S.me].assign[d], r = a ? resolve(a, d) : null;
+    inner = `<p class="eyebrow">${esc(longDay(d))}</p>
+      <h3 class="disp">Hold this one back?</h3>
+      <p><b>${esc(r ? r.title : "This workout")}</b> won't count as done, and it won't count as a miss. Staying uninjured comes first.</p>
+      <p class="small">Pick the reason. ${esc(nameOf(other()))} will see it.</p>
+      ${Object.entries(HELD_WHY).map(([k, v]) => `<button class="ghost wide amber" data-act="hold-yes" data-d="${d}" data-why="${k}">${esc(v)}</button>`).join("")}
+      <button class="ghost wide" data-act="close">Cancel</button>`;
   } else if (x.kind === "lt") {
     inner = `<h3 class="disp">Threshold HR</h3>
       <p class="small">From your 30 minute test: the average HR of the last 20 minutes. Run bands in the app scale from it.</p>
@@ -1314,6 +1361,9 @@ root.addEventListener("click", (e) => {
       return render();
     }
     case "done": return toggleDone(d);
+    case "hold": if (!holdable(S.me, d)) return; S.sheet = { kind: "hold", d }; return render();
+    case "hold-yes": return holdBack(d, el.dataset.why);
+    case "unhold": return unhold(d);
     case "down": return change(w, stepDown(draft(w)));
     case "up": return change(w, stepUp(draft(w), w));
     case "edit": S.open = S.open === d ? null : d; return render();

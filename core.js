@@ -599,7 +599,18 @@ export function garminMatch(r, gm) {
 export const canLog = (iso, today, hour) =>
   iso === today || (iso === addDays(today, -1) && hour < GRACE_HOUR);
 
-/* before | rest-future | future | today | grace | done | rest | miss */
+/* Held back: a workout that didn't happen on purpose, to stay healthy. It
+ * is neither a miss nor done. It needs a reason and can be marked up to a
+ * week back, so the call can be made after sleeping on it. */
+export const HELD_DAYS = 7;
+export const HELD_WHY = {
+  effort: "Couldn't hold the effort",
+  pain: "Pain or niggle",
+  sick: "Sick"
+};
+export const canHold = (iso, today) => iso <= today && iso >= addDays(today, -HELD_DAYS);
+
+/* before | rest-future | future | today | grace | done | held | rest | miss */
 export function dayStatus({ iso, a, today, hour, logRec, gm, start = SEASON_START }) {
   if (iso < start) return "before";
   if (!a) return iso > today ? "future" : "before";
@@ -607,6 +618,7 @@ export function dayStatus({ iso, a, today, hour, logRec, gm, start = SEASON_STAR
   if (r.rest) return iso <= today ? "rest" : "rest-future";
   if (logRec?.done || garminMatch(r, gm)) return "done";
   if (iso > today) return "future";
+  if (logRec?.held) return "held";
   if (iso === today) return "today";
   if (iso === addDays(today, -1) && hour < GRACE_HOUR) return "grace";
   return "miss";
@@ -627,7 +639,7 @@ export function season(p, { now = Date.now() } = {}) {
   const start = SEASON_START;
   const weeks = p.weeks || {}, log = p.log || {}, gdays = p.garmin?.days || {};
   const status = {}, assign = {};
-  const out = { today, hour, start, status, assign, workouts: 0, due: 0, misses: 0,
+  const out = { today, hour, start, status, assign, workouts: 0, due: 0, misses: 0, held: 0,
     miles: 0, milesEst: 0, longest: 0, longestEst: false, longDone: 0, longDue: 0, hours: 0, hoursEst: 0 };
 
   const last = today < RACE_DAY ? today : RACE_DAY;
@@ -641,9 +653,10 @@ export function season(p, { now = Date.now() } = {}) {
       if (d > last) continue;
       const r = a ? resolve(a, d) : null;
       if (s === "done") out.workouts++;
-      if (s === "done" || s === "miss") out.due++;
+      if (s === "done" || s === "miss" || s === "held") out.due++;
       if (s === "miss") out.misses++;
-      if (r?.long && (s === "done" || s === "miss")) { out.longDue++; if (s === "done") out.longDone++; }
+      if (s === "held") out.held++;
+      if (r?.long && (s === "done" || s === "miss" || s === "held")) { out.longDue++; if (s === "done") out.longDone++; }
       // Garmin wins, unless it saw no run on a day you tapped a run done
       // (watch died, forgot to start it): then the plan distance stands in.
       const gm = gdays[d];
@@ -671,27 +684,34 @@ export function season(p, { now = Date.now() } = {}) {
 
 /* Both seasons added up. Nobody leads here: every workout done counts for
  * the pair, and the one thing that counts against it is a scheduled workout
- * that didn't happen. `missed` lists those, newest first. `streak` is the
- * run of days, back from today, on which neither of you missed (rest days
- * count; a day still open is skipped, not broken). */
+ * that didn't happen. `missed` lists those, newest first. A day held back
+ * to stay healthy is not a miss: it is due and not done, it sits in its own
+ * `heldBack` list, and it keeps the streak going. `streak` is the run of
+ * days, back from today, on which neither of you missed (rest days count;
+ * a day still open is skipped, not broken). */
 export function team(seasons) {
   const ids = Object.keys(seasons);
-  const out = { done: 0, due: 0, misses: 0, miles: 0, hours: 0, longDone: 0, longDue: 0, streak: 0, missed: [] };
+  const out = { done: 0, due: 0, misses: 0, held: 0, miles: 0, hours: 0, longDone: 0, longDue: 0, streak: 0, missed: [], heldBack: [] };
   let end = "";
   for (const id of ids) {
     const s = seasons[id];
-    out.done += s.workouts; out.due += s.due; out.misses += s.misses;
+    out.done += s.workouts; out.due += s.due; out.misses += s.misses; out.held += s.held;
     out.miles += s.miles; out.hours += s.hours;
     out.longDone += s.longDone; out.longDue += s.longDue;
     if (s.today > end) end = s.today;
-    for (const [d, st] of Object.entries(s.status)) if (st === "miss" && d <= RACE_DAY) out.missed.push({ id, d });
+    for (const [d, st] of Object.entries(s.status)) {
+      if (d > RACE_DAY) continue;
+      if (st === "miss") out.missed.push({ id, d });
+      if (st === "held") out.heldBack.push({ id, d });
+    }
   }
-  out.missed.sort((x, y) => (x.d < y.d ? 1 : x.d > y.d ? -1 : 0));
+  const newest = (x, y) => (x.d < y.d ? 1 : x.d > y.d ? -1 : 0);
+  out.missed.sort(newest); out.heldBack.sort(newest);
   if (end > RACE_DAY) end = RACE_DAY;
   for (let d = end; d >= SEASON_START; d = addDays(d, -1)) {
     const sts = ids.map((id) => seasons[id].status[d]);
     if (sts.some((s) => s === "miss")) break;
-    if (sts.every(isGreen)) out.streak++;
+    if (sts.every((s) => isGreen(s) || s === "held")) out.streak++;
   }
   out.miles = Math.round(out.miles * 10) / 10;
   out.hours = Math.round(out.hours * 10) / 10;
