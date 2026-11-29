@@ -849,21 +849,29 @@ function photoCard() {
   </section>`;
 }
 
-/* The Us tab's photo log: one week, both of you, tap to see one full size. */
+/* The Us tab's photo log: three weeks at a time, newest first, both of you.
+ * Tap one to see it full size. */
+const PLOG_WEEKS = 3;
 function photoLog() {
-  const end = addDays(SEASON[S.me].today, -7 * S.picBack);
-  const dates = [6, 5, 4, 3, 2, 1, 0].map((i) => addDays(end, -i));
-  const head = `<div class="plog-row head"><span></span>${dates.map((d) =>
-    `<span class="pday"><b>${DOW[dowIdx(d)][0]}</b>${dayNum(d)}</span>`).join("")}</div>`;
-  const rows = ids().map((id) => `<div class="plog-row"><span class="pname p-${id}">${esc(nameOf(id))}</span>${dates.map((d) => {
-    const t = thumbOf(id, d);
-    return t ? `<button class="pcell" data-act="zoom" data-id="${id}" data-d="${d}" aria-label="${esc(nameOf(id))}, ${esc(shortDate(d))}"><img src="${esc(t)}" alt=""></button>`
-      : `<span class="pcell ${t === null ? "loading" : "empty"}"></span>`;
-  }).join("")}</div>`).join("");
+  const week = (back) => {
+    const end = addDays(SEASON[S.me].today, -7 * back);
+    const dates = [6, 5, 4, 3, 2, 1, 0].map((i) => addDays(end, -i));
+    const head = `<div class="plog-row head"><span></span>${dates.map((d) =>
+      `<span class="pday"><b>${DOW[dowIdx(d)][0]}</b>${dayNum(d)}</span>`).join("")}</div>`;
+    const rows = ids().map((id) => `<div class="plog-row"><span class="pname p-${id}">${esc(nameOf(id))}</span>${dates.map((d) => {
+      const t = thumbOf(id, d);
+      return t ? `<button class="pcell" data-act="zoom" data-id="${id}" data-d="${d}" aria-label="${esc(nameOf(id))}, ${esc(shortDate(d))}"><img src="${esc(t)}" alt=""></button>`
+        : `<span class="pcell ${t === null ? "loading" : "empty"}"></span>`;
+    }).join("")}</div>`).join("");
+    return `<div class="plog-week">${head}${rows}</div>`;
+  };
+  const newest = addDays(SEASON[S.me].today, -7 * S.picBack);
+  const oldest = addDays(newest, -7 * PLOG_WEEKS + 1);
+  const weeks = Array.from({ length: PLOG_WEEKS }, (_, i) => week(S.picBack + i)).join("");
   return `<section class="block plog">
-    <div class="block-head"><p class="eyebrow">Photo log · ${esc(shortDate(dates[0]))} to ${esc(shortDate(dates[6]))}</p>
+    <div class="block-head"><p class="eyebrow">Photo log · ${esc(shortDate(oldest))} to ${esc(shortDate(newest))}</p>
       <p class="plog-nav"><button class="link" data-act="pic-back">Earlier</button>${S.picBack ? `<button class="link" data-act="pic-fwd">Later</button>` : ""}</p></div>
-    ${head}${rows}
+    ${weeks}
     <p class="note small">Picks up where 75 Hard left off. Tap a photo to see it full size.</p>
   </section>`;
 }
@@ -1151,9 +1159,8 @@ function tabUs() {
   const n = (v, d = 1) => (Math.round(v * 10 ** d) / 10 ** d).toString();
   const started = (s) => !!s.start;
 
-  /* Together: one number for the pair, with who put in what underneath. */
-  const split = (va, vb) => `<small class="split"><span class="p-${a}">${esc(nameOf(a))} ${va}</span><span class="p-${b}">${esc(nameOf(b))} ${vb}</span></small>`;
-  const tile = (big, unit, label, sp) => `<div class="tile"><b class="mono">${big}${unit ? `<small>${unit}</small>` : ""}</b><span class="tl">${label}</span>${sp}</div>`;
+  /* Together: one number for the pair. Who put in what is under "Each of you". */
+  const tile = (big, unit, label) => `<div class="tile"><b class="mono">${big}${unit ? `<small>${unit}</small>` : ""}</b><span class="tl">${label}</span></div>`;
   const pct = T.due ? Math.round(100 * T.done / T.due) : 0;
   const headline = !T.due ? `<h2 class="disp">Under way</h2><p class="note">Nothing has come due yet. Every workout either of you does counts for both.</p>`
     : `<h2 class="disp"><span class="mono">${T.done}</span> of <span class="mono">${T.due}</span> done</h2>
@@ -1163,10 +1170,10 @@ function tabUs() {
       <div class="block-head"><p class="eyebrow">Together</p><p class="eyebrow">since 9 Nov</p></div>
       ${headline}
       <div class="tiles">
-        ${tile(n(T.miles), "mi", "Miles together", split(n(sa.miles), n(sb.miles)))}
-        ${tile(n(T.hours), "hrs", "Hours together", split(n(sa.hours), n(sb.hours)))}
-        ${tile(`${T.longDone}<small>of ${T.longDue}</small>`, "", "Long runs done", split(sa.longDone, sb.longDone))}
-        ${tile(T.streak, T.streak === 1 ? "day" : "days", "In a row, nothing missed", `<small class="split"><span>both of you</span></small>`)}
+        ${tile(n(T.miles), "mi", "Miles together")}
+        ${tile(n(T.hours), "hrs", "Hours together")}
+        ${tile(`${T.longDone}<small>of ${T.longDue}</small>`, "", "Long runs done")}
+        ${tile(T.streak, T.streak === 1 ? "day" : "days", "In a row, nothing missed")}
       </div>
     </section>`;
 
@@ -1181,19 +1188,6 @@ function tabUs() {
       <ul class="missed">${heldRows}</ul>${T.heldBack.length > SHOW ? `<p class="note small">And ${T.heldBack.length - SHOW} earlier.</p>` : ""}
       <p class="note small">Getting to the start line uninjured comes first. These didn't happen, and that was the right call. They aren't misses and they aren't counted as done.</p>
     </section>` : "";
-
-  /* The only loss: a scheduled workout that didn't happen. */
-  const missRows = T.missed.slice(0, SHOW).map(({ id, d }) => {
-    const r = SEASON[id].assign[d] ? resolve(SEASON[id].assign[d], d) : null;
-    return `<li><button class="mrow" data-act="calday" data-id="${id}" data-d="${d}"><span class="mwho p-${id}">${esc(nameOf(id))}</span><span class="mwhat">${esc(r ? r.title : "Workout")}</span><span class="mwhen mono">${esc(shortDate(d))}</span></button></li>`;
-  }).join("");
-  const loss = `<section class="block loss ${T.misses ? "has" : "clean"}">
-      <div class="block-head"><p class="eyebrow">The only way to lose</p><p class="eyebrow">${T.misses} missed</p></div>
-      ${T.misses
-        ? `<ul class="missed">${missRows}</ul>${T.missed.length > SHOW ? `<p class="note small">And ${T.missed.length - SHOW} earlier.</p>` : ""}`
-        : `<p class="clean-line"><b>Nothing missed.</b> Every scheduled workout has happened.</p>`}
-      <p class="note small">A scheduled workout that doesn't happen is the one loss here, and it's a loss for the team. Everything else is a win for both of you.${T.misses ? " If you stopped or skipped one to stay healthy, tap it within a week and mark it held back." : ""}</p>
-    </section>`;
 
   /* Each of you: the same numbers side by side, with no leader. */
   const row = (label, va, vb, sub) => `<div class="h2h-row">
@@ -1235,18 +1229,17 @@ function tabUs() {
   const me = person(S.me);
 
   return `${together}
-    ${heldBlock}
-    ${loss}
-    <section class="block h2h">
-      <div class="h2h-head"><span class="p-${a}">${esc(nameOf(a))}</span><span class="mid">Each of you</span><span class="p-${b}">${esc(nameOf(b))}</span></div>
-      ${rows}
-      <ul class="gsync">${ids().map(garminLine).join("")}</ul>
-    </section>
     ${photoLog()}
     <section class="block">
       <div class="block-head"><p class="eyebrow">The season</p><p class="eyebrow legend"><i class="lg done"></i>green <i class="lg held"></i>held <i class="lg miss"></i>red</p></div>
       ${seasonGrid()}
     </section>
+    <section class="block h2h">
+      <div class="h2h-head"><span class="p-${a}">${esc(nameOf(a))}</span><span class="mid">Each of you</span><span class="p-${b}">${esc(nameOf(b))}</span></div>
+      ${rows}
+      <ul class="gsync">${ids().map(garminLine).join("")}</ul>
+    </section>
+    ${heldBlock}
     <section class="block settings">
       <p class="eyebrow">Your settings</p>
       ${PEOPLE.find((x) => x.id === S.me)?.quiz || me.plan ? `<div class="set-row"><span>Your plan<small>${esc(planSummary(S.me))}</small></span><button class="ghost" data-act="q-open">${ownPlan(me.plan) ? "Change" : "Build mine"}</button></div>` : ""}
@@ -1385,8 +1378,8 @@ root.addEventListener("click", (e) => {
     case "unshoot": return removePhoto();
     case "zoom": return zoomPhoto(el.dataset.id, d);
     case "lb-close": S.lightbox = null; return render();
-    case "pic-back": S.picBack++; return render();
-    case "pic-fwd": S.picBack = Math.max(0, S.picBack - 1); return render();
+    case "pic-back": S.picBack += PLOG_WEEKS; return render();
+    case "pic-fwd": S.picBack = Math.max(0, S.picBack - PLOG_WEEKS); return render();
     case "rep-preset": return change(w, setReps(draft(w), d, { n: +el.dataset.n, s: +el.dataset.s }));
     case "rep": {
       const v = repStep(draft(w)[d], el.dataset.f, +el.dataset.dir);
