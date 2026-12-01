@@ -370,6 +370,10 @@ button.row:active{transform:scale(.99)}
 .kbtn.on{background:var(--brand); color:var(--brand-ink); border-color:transparent}
 .amt{display:flex; align-items:center; gap:14px; flex-wrap:wrap}
 .amt b{font-size:22px; font-weight:500; min-width:84px; text-align:center}
+.cap-h{margin:14px 0 6px}
+.amt.cap{gap:6px; flex-wrap:nowrap}
+.amt.cap b{font-size:18px; min-width:84px}
+.amt.cap .step.sm{width:40px; height:40px; font-size:15px; flex:none}
 .step.sm{width:44px; height:44px; border-radius:50%; border:1.5px solid var(--rule-2); font-size:22px; display:grid; place-items:center; background:var(--surface)}
 .editor .small{color:var(--ink-3); font-size:12.5px}
 .reps{display:flex; flex-direction:column; gap:8px; padding-top:10px; border-top:1px solid var(--rule)}

@@ -6,6 +6,8 @@
  *   { k: "plan", src }   the plan's workout from date `src` (src can differ
  *                        from the slot's own date once the long run moves)
  *   { k: "easy" }        an easy run instead
+ *   { k: "run", src }    a custom run: your miles, under your own max heart
+ *                        rate (src holds the bpm as a string, e.g. "150")
  *   { k: "alt" }         alt cardio instead
  *   { k: "free" }        any 30 minutes of anything (min can change it)
  *   { k: "rest" }        rest
@@ -129,6 +131,12 @@ export function resolve(a, iso) {
     return { kind: "easyrun", title: `Easy run ${fmtNum(mi)} mi`, short: `EASY ${fmtNum(mi)}`, mi, baseMi: base,
       changed: mi !== base, rest: false, run: true, long: false, note: "Your route, your call. HR 125-143." };
   }
+  if (a.k === "run") {
+    const base = easyMiles(weekOf(iso)), mi = a.mi || base, cap = runCap(a);
+    return { kind: "easyrun", title: `Run ${fmtNum(mi)} mi, HR under ${cap}`, short: `RUN ${fmtNum(mi)}`, mi, baseMi: base,
+      changed: mi !== base, cap, rest: false, run: true, long: false,
+      note: `Your run, your number. Keep HR under ${cap}.` };
+  }
   if (a.k === "free") {
     const min = a.min || FREE_MIN;
     return { kind: "free", title: `Any ${min} min`, short: `ANY ${min}`, min, baseMin: FREE_MIN, changed: min !== FREE_MIN,
@@ -138,6 +146,22 @@ export function resolve(a, iso) {
   const min = a.min || 40;
   return { kind: "alt", title: `Alt cardio ${min} min`, short: "ALT", min, baseMin: 40, changed: min !== 40,
     rest: false, run: false, long: false, note: "Bike, row, elliptical, swim or a brisk walk. Easy, HR 100-130." };
+}
+
+/* A custom run (Mary, 1 Dec): any distance, under a max heart rate she sets
+ * for that day. The number is used as typed; it is not scaled by threshold
+ * HR. It rides in `src` as a string because the database rules already allow
+ * a string there, so nothing in the live rules had to change. */
+export const RUN_HR = { def: 150, min: 100, max: 200 };
+export const runCap = (a) => {
+  const v = Math.round(+a?.src);
+  return v >= RUN_HR.min && v <= RUN_HR.max ? v : RUN_HR.def;
+};
+export function setCap(days, d, value) {
+  const a = days[d];
+  if (a?.k !== "run") return days;
+  const v = Math.min(RUN_HR.max, Math.max(RUN_HR.min, Math.round(value)));
+  return { ...days, [d]: { ...a, src: String(v) } };
 }
 
 /* A free day (Mary, 8 Nov): no set workout, and any session of its length
@@ -417,7 +441,7 @@ function repWorkout(a) {
 }
 
 /* What a day can be set to: its plan workout, Z2 easy, threshold, intervals,
- * hills, alt cardio, any 30 min, or rest. Options that would repeat the plan are left out.
+ * hills, a custom run, alt cardio, any 30 min, or rest. Options that would repeat the plan are left out.
  * The long run (and race) can only move or change distance. */
 export function kindOptions(days, d, w) {
   if (d === longSlot(days)) return [];
@@ -438,6 +462,7 @@ export function kindOptions(days, d, w) {
     const src = familySrc(fam, d);
     if (src && src !== home) opts.push({ key: fam, k: "plan", src, label });
   }
+  opts.push({ key: "run", k: "run", label: "Custom run" });
   if (!["bike", "walk"].includes(pk)) opts.push({ key: "alt", k: "alt", label: "Alt cardio" });
   opts.push({ key: "free", k: "free", label: `Any ${FREE_MIN} min` });
   opts.push({ key: "rest", k: "rest", label: "Rest" });
@@ -447,6 +472,7 @@ export function kindOptions(days, d, w) {
 export function setKind(days, d, w, key) {
   const opt = kindOptions(days, d, w).find((o) => o.key === key);
   if (!opt) return days;
+  if (opt.k === "run") return { ...days, [d]: { k: "run", src: String(days[d]?.k === "run" ? runCap(days[d]) : RUN_HR.def) } };
   return { ...days, [d]: opt.k === "plan" ? { k: "plan", src: opt.src } : { k: opt.k } };
 }
 
@@ -531,6 +557,13 @@ export function garminWant(a, iso, lt = BASE_LT) {
     const steps = [["warmup", "d", 0.5, null, null, "Settle in"], ["interval", "d", Math.max(0.25, r.mi - 0.5), 125, 143, "HR only"]];
     return { name: `SHAM // Z2 ${fmtNum(r.mi)} MI`, custom: true,
       def: ["running", "Hold HR 125 to 143 and let pace fall where it falls.", scaleSteps(steps, lt)] };
+  }
+  if (a.k === "run") {
+    // One step for the whole run. Garmin needs a low end for an HR target, so
+    // it sits far enough down that only the ceiling ever alerts.
+    const steps = [["interval", "d", r.mi, 90, r.cap, `Stay under ${r.cap}`]];
+    return { name: `SHAM // RUN ${fmtNum(r.mi)} MI UNDER ${r.cap}`, custom: true,
+      def: ["running", `Your own run from the Shamrock app. Keep HR under ${r.cap}.`, steps] };
   }
   const base = baseDef(a, r);
   if (!base) return null;

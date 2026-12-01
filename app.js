@@ -18,7 +18,7 @@ import {
   addDays, diffDays, dowIdx, weekOf, weekDates, weekNo, inPlan, LAST_WEEK, clock, canEdit, midnightIn,
   dayNum, shortDate, longDay, weekRange, fmtNum,
   resolve, scaleNote, isRest, countOf, defaultWeek, planCount, longSlot,
-  stepDown, stepUp, kindOptions, setKind, familyOf, FAMILY_LABEL, moveDay, amountSpec, setAmount, hardNextToLong, garminWant,
+  stepDown, stepUp, kindOptions, setKind, familyOf, FAMILY_LABEL, moveDay, amountSpec, setAmount, hardNextToLong, garminWant, RUN_HR, runCap, setCap,
   repsOf, setReps, repStep, REP_PRESETS, durTxt, ownPlan, personalWeek, QUIZ_DEFAULT,
   lockedDays, governing, needsAutoLock,
   canLog, canHold, HELD_WHY, isGreen, season, team, swapFirstChoices, swapSecondChoices,
@@ -943,6 +943,7 @@ function calLabel(r) {
   if (r.kind === "walk") return `Walk ${r.min}`;
   if (r.kind === "alt") return `Alt ${r.min}`;
   if (r.kind === "free") return `Any ${r.min}`;
+  if (r.cap) return `Run ${fmtNum(r.mi)} <${r.cap}`;
   if (r.kind === "easyrun") return `Z2 ${fmtNum(r.mi)}`;
   const reps = /(\d+) x (\d+) (min|sec)/.exec(r.title);
   const rx = reps ? `${reps[1]}x${reps[2]}${reps[3] === "sec" ? "s" : ""}` : "";
@@ -1065,7 +1066,7 @@ function planner(w) {
     const a = days[d], r = resolve(a, d), isLong = d === long, open = S.open === d;
     const fam = a.k === "plan" ? familyOf(a.src) : null;
     const chip = isLong ? (r.race ? "Race" : "Long run") : r.rest ? "Rest"
-      : a.k === "easy" ? "Z2" : a.k === "alt" ? "Alt" : a.k === "free" ? "Any" : fam ? FAMILY_LABEL[fam] : r.changed ? "Changed" : "Plan";
+      : a.k === "easy" ? "Z2" : a.k === "run" ? "Custom" : a.k === "alt" ? "Alt" : a.k === "free" ? "Any" : fam ? FAMILY_LABEL[fam] : r.changed ? "Changed" : "Plan";
     const grip = r.race ? `<span class="grip off"></span>`
       : `<span class="grip" data-grip="${d}" data-w="${w}" aria-label="Drag ${DOW[i]} to another day">${GRIP}</span>`;
     return `<li class="prow ${open ? "open" : ""}" data-drop="${d}">
@@ -1122,7 +1123,21 @@ function editor(days, d, w) {
     </div>` : "";
   const note = isLong ? `<p class="small">The long run can move and change distance (8 mi minimum). It can't come off the week.</p>`
     : resolve(a, d).race ? `<p class="small">Race day stays put.</p>` : "";
-  return `<div class="editor">${kinds}${isLong ? "" : repsEditor(a, d, w)}${amt}${note}</div>`;
+  return `<div class="editor">${kinds}${isLong ? "" : repsEditor(a, d, w)}${amt}${capEditor(a, d, w)}${note}</div>`;
+}
+
+/* A custom run: the max heart rate for it, in steps of 1 and 5. */
+function capEditor(a, d, w) {
+  if (a?.k !== "run") return "";
+  const cap = runCap(a), at = `data-d="${d}" data-w="${w}"`;
+  const btn = (dir, label) => `<button class="step sm" data-act="cap" data-dir="${dir}" ${at} ${dir < 0 ? (cap + dir < RUN_HR.min ? "disabled" : "") : (cap + dir > RUN_HR.max ? "disabled" : "")} aria-label="Max heart rate ${dir > 0 ? "up" : "down"} ${Math.abs(dir)}">${label}</button>`;
+  return `<p class="eyebrow cap-h">Max heart rate</p>
+    <div class="amt cap">
+      ${btn(-5, "&minus;5")}${btn(-1, "&minus;")}
+      <b class="mono">${cap} bpm</b>
+      ${btn(1, "+")}${btn(5, "+5")}
+    </div>
+    <p class="small">Your number, used as is. The watch alerts when you go over it.</p>`;
 }
 
 /* A threshold or interval day: presets, then reps, rep length and jog. */
@@ -1365,6 +1380,7 @@ root.addEventListener("click", (e) => {
       const spec = amountSpec(draft(w)[d], d);
       return spec ? change(w, setAmount(draft(w), d, spec.value + spec.step * +el.dataset.dir)) : undefined;
     }
+    case "cap": return change(w, setCap(draft(w), d, runCap(draft(w)[d]) + +el.dataset.dir));
     case "amt-reset": { const spec = amountSpec(draft(w)[d], d); return spec ? change(w, setAmount(draft(w), d, spec.base)) : undefined; }
     case "calday": S.sheet = { kind: "day", id: el.dataset.id, d }; return render();
     case "q-pick": return quizPick(JSON.parse(el.dataset.v));

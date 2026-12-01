@@ -68,6 +68,13 @@ the shared plan.
   day's activities add up to its minutes (any activity, for a day with no time stored).
   The minus button drops it with bike and alt cardio. Stored as `{ k: "free" }`, plus
   `min` when it isn't 30.
+- **Custom run** (Mary, 1 Dec) is a run of any distance under a max heart rate she
+  picks for that day (100 to 200, default 150). The number is used as typed and is not
+  scaled by threshold HR. The watch gets `SHAM // RUN 6 MI UNDER 150`, one step with an
+  HR target of 90 to the cap, so only the ceiling alerts. It turns green like any run
+  day (a run of a mile or more, or a tap) and drops with the Z2 runs. Stored as
+  `{ k: "run", src: "150" }`, plus `mi` when it isn't the week's easy distance. The cap
+  sits in `src` because the live rules already allow a string there.
 - **Green or red.** Tap Done and the day goes green. A rest day goes green by itself.
   Forgot to tap? You have until noon the next day, and the Garmin sync also marks a
   day done when it finds the activity. After that an undone day is red for good.

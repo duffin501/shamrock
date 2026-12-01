@@ -6,7 +6,7 @@ import {
   amountSpec, setAmount, hardNextToLong, garminWant, lockedDays, governing, canEdit, midnightIn, familySrc, weekDates,
   dayStatus, garminMatch, season, team, swapFirstChoices, scaleNote,
   needsAutoLock, hms, paceStr, longRunProjection, riegel, LAST_WEEK, SEASON_START, TOTAL_WEEKS,
-  repsOf, setReps, repStep, personalWeek, dayStatus as status0, planHours, FREE_MIN, canHold
+  repsOf, setReps, repStep, personalWeek, dayStatus as status0, planHours, FREE_MIN, canHold, RUN_HR, runCap, setCap, easyMiles
 } from "../core.js";
 
 let n = 0;
@@ -78,9 +78,9 @@ t("step up brings days back in reverse", () => {
 });
 t("kind options and setKind", () => {
   const d = defaultWeek(W2);
-  assert.deepEqual(kindOptions(d, "2026-11-18", W2).map((o) => o.key), ["plan", "easy", "int", "hills", "alt", "free", "rest"], "threshold day: no separate Threshold button");
-  assert.deepEqual(kindOptions(d, "2026-11-16", W2).map((o) => o.key), ["plan", "thr", "int", "hills", "alt", "free", "rest"]);
-  assert.deepEqual(kindOptions(d, "2026-11-17", W2).map((o) => o.key), ["plan", "easy", "thr", "int", "hills", "free", "rest"]);
+  assert.deepEqual(kindOptions(d, "2026-11-18", W2).map((o) => o.key), ["plan", "easy", "int", "hills", "run", "alt", "free", "rest"], "threshold day: no separate Threshold button");
+  assert.deepEqual(kindOptions(d, "2026-11-16", W2).map((o) => o.key), ["plan", "thr", "int", "hills", "run", "alt", "free", "rest"]);
+  assert.deepEqual(kindOptions(d, "2026-11-17", W2).map((o) => o.key), ["plan", "easy", "thr", "int", "hills", "run", "free", "rest"]);
   assert.deepEqual(kindOptions(d, "2026-11-20", W2), [], "long run can't change kind");
   const e = setKind(d, "2026-11-18", W2, "alt");
   assert.deepEqual(e["2026-11-18"], { k: "alt" });
@@ -395,6 +395,42 @@ t("any 30 min day: any session that long is a win", () => {
   assert.ok(dropOrder(f).indexOf("2026-11-17") < dropOrder(f).findIndex((x) => resolve(f[x], x).kind === "quality"));
   // A tap still counts
   assert.equal(status0({ iso: "2026-11-17", a: f["2026-11-17"], today: "2026-11-18", hour: 20, logRec: { done: true } }), "done");
+});
+t("custom run: your miles under your own max heart rate", () => {
+  const D = "2026-11-17", d = defaultWeek(W2);
+  const f = setKind(d, D, W2, "run");
+  assert.deepEqual(f[D], { k: "run", src: "150" });
+  let r = resolve(f[D], D);
+  assert.equal(r.run, true); assert.equal(r.cap, 150); assert.equal(r.mi, easyMiles(W2));
+  assert.equal(countOf(f), countOf(d), "still a workout day");
+  // Miles and the cap change on their own, and each keeps the other
+  let g = setAmount(f, D, 6);
+  assert.deepEqual(g[D], { k: "run", src: "150", mi: 6 });
+  g = setCap(g, D, 145);
+  assert.deepEqual(g[D], { k: "run", src: "145", mi: 6 });
+  r = resolve(g[D], D);
+  assert.equal(r.title, "Run 6 mi, HR under 145");
+  assert.equal(setCap(g, D, 500)[D].src, String(RUN_HR.max));
+  assert.equal(setCap(g, D, 20)[D].src, String(RUN_HR.min));
+  assert.equal(runCap({ k: "run", src: "junk" }), RUN_HR.def);
+  assert.equal(setCap(d, D, 140), d, "only a custom run takes a cap");
+  // Picking Custom run again keeps the cap already set
+  assert.equal(setKind(g, D, W2, "run")[D].src, "145");
+  // The cap is hers: threshold HR doesn't move it, on the note or the watch
+  assert.equal(scaleNote(r.note, r.kind, 180), r.note);
+  const gw = garminWant(g[D], D, 180);
+  assert.equal(gw.name, "SHAM // RUN 6 MI UNDER 145");
+  assert.equal(gw.custom, true);
+  assert.deepEqual(gw.def[2], [["interval", "d", 6, 90, 145, "Stay under 145"]]);
+  // Green like any run day: a mile or more on the watch, or a tap
+  assert.equal(garminMatch(r, { r: 1.2, n: 1 }), true);
+  assert.equal(garminMatch(r, { r: 0, n: 1, t: 1800 }), false);
+  assert.equal(status0({ iso: D, a: g[D], today: "2026-11-18", hour: 20, logRec: { done: true } }), "done");
+  assert.equal(planHours(r), 1);
+  // It drops with the Z2 runs, after bike and alt
+  assert.ok(dropOrder(g).includes(D));
+  // Dragging it to another day carries miles and cap along
+  assert.deepEqual(moveDay(g, D, "2026-11-16")["2026-11-16"], g[D]);
 });
 t("marathon projection from the latest long run", () => {
   assert.equal(hms(14280), "3:58:00");
